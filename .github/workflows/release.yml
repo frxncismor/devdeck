@@ -27,13 +27,40 @@ jobs:
 
       - run: pnpm install --frozen-lockfile
 
+      - name: Release notes from CHANGELOG.md
+        id: notes
+        shell: pwsh
+        env:
+          TAG: ${{ github.ref_name }}
+        # Fails if the tag does not match the app version or CHANGELOG.md has no section for it.
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = $env:TAG -replace '^v', ''
+          $appVersion = (Get-Content src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          if ($version -ne $appVersion) {
+            throw "Tag $env:TAG does not match the app version $appVersion in src-tauri/tauri.conf.json"
+          }
+          $heading = '^## \[' + [regex]::Escape($version) + '\]'
+          $body = New-Object System.Collections.Generic.List[string]
+          $inSection = $false
+          foreach ($line in Get-Content CHANGELOG.md -Encoding utf8) {
+            if ($line -match $heading) { $inSection = $true; continue }
+            if ($inSection -and ($line -match '^## \[' -or $line -match '^\[[^\]]+\]: ')) { break }
+            if ($inSection -and $line -notmatch '^\s*<!--.*-->\s*$') { $body.Add($line) }
+          }
+          $notes = ($body -join "`n").Trim()
+          if (-not $notes) { throw "CHANGELOG.md has no section for $version" }
+          $notes += "`n`nThe installers are not code-signed: Windows SmartScreen may show an `"unknown publisher`" warning (More info -> Run anyway)."
+          $delimiter = "NOTES_$([guid]::NewGuid().ToString('N'))"
+          "body<<$delimiter`n$notes`n$delimiter" | Out-File -FilePath $env:GITHUB_OUTPUT -Append -Encoding utf8
+
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
           tagName: ${{ github.ref_name }}
           releaseName: DevDeck ${{ github.ref_name }}
-          releaseBody: See CHANGELOG.md for the changes in this release.
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
           prerelease: false
           args: --bundles msi,nsis

@@ -57,13 +57,17 @@ fn native(p: &Path) -> PathBuf {
     }
 }
 
-/// Same location: equal after normalization or, when both exist, equal once canonicalized
-/// (git reports long names while a caller may pass an 8.3 short name such as `RUNNER~1`).
+/// Same location: equal after normalization or equal once canonicalized, also when the folder
+/// no longer exists (git reports real/long names while a caller may pass a symlinked path or an
+/// 8.3 short name such as `RUNNER~1`).
 fn same_path(a: &Path, b: &Path) -> bool {
     if scope::normalize(a) == scope::normalize(b) {
         return true;
     }
-    match (crate::fsutil::real_path(a), crate::fsutil::real_path(b)) {
+    match (
+        crate::fsutil::real_path_lenient(a),
+        crate::fsutil::real_path_lenient(b),
+    ) {
         (Some(x), Some(y)) => scope::normalize(&x) == scope::normalize(&y),
         _ => false,
     }

@@ -42,6 +42,28 @@ pub fn real_path(path: &Path) -> Option<std::path::PathBuf> {
     Some(plain.unwrap_or(c))
 }
 
+/// Like [`real_path`], but tolerates a missing tail: canonicalizes the deepest existing ancestor
+/// and re-appends the missing components. `None` if no ancestor can be resolved.
+pub fn real_path_lenient(path: &Path) -> Option<std::path::PathBuf> {
+    if let Some(p) = real_path(path) {
+        return Some(p);
+    }
+    let mut tail = Vec::new();
+    let mut cur = path;
+    loop {
+        let name = cur.file_name()?;
+        tail.push(name.to_owned());
+        cur = cur.parent()?;
+        if cur.as_os_str().is_empty() {
+            return None;
+        }
+        if let Some(mut base) = real_path(cur) {
+            base.extend(tail.iter().rev());
+            return Some(base);
+        }
+    }
+}
+
 /// Total size in bytes of the regular files under `path`, without following or counting links
 /// (nor entering linked directories). `progress` receives the running total. Checks `cancel`
 /// between entries and returns a `cancelled` error when set.
@@ -103,6 +125,29 @@ mod tests {
         let d = tree();
         assert!(!is_link_or_reparse(d.path()));
         assert!(!is_link_or_reparse(&d.path().join("root.bin")));
+    }
+
+    #[test]
+    fn lenient_resolves_missing_tail_under_existing_dir() {
+        let d = tree();
+        let missing = d.path().join("gone").join("deeper");
+        assert!(real_path(&missing).is_none());
+        let expected = real_path(d.path()).unwrap().join("gone").join("deeper");
+        assert_eq!(real_path_lenient(&missing), Some(expected));
+        assert_eq!(
+            real_path_lenient(&d.path().join("a")),
+            real_path(&d.path().join("a"))
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn lenient_resolves_symlinked_parent_of_missing_child() {
+        let d = tree();
+        let link = d.path().join("lnk");
+        std::os::unix::fs::symlink(d.path().join("a"), &link).unwrap();
+        let expected = real_path(&d.path().join("a")).unwrap().join("nope");
+        assert_eq!(real_path_lenient(&link.join("nope")), Some(expected));
     }
 
     #[test]
